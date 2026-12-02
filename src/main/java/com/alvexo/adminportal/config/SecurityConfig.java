@@ -69,7 +69,7 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(allowedOrigins);
+        configuration.setAllowedOrigins(withHttpsVariants(allowedOrigins));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setAllowCredentials(true);
@@ -79,5 +79,25 @@ public class SecurityConfig {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
         return source;
+    }
+
+    /**
+     * The allowed origins plus the https:// form of every non-local http:// origin. The server's
+     * CORS_ALLOWED_ORIGINS lists http://dev-api.alvexotech.com, but browsers open the portal over
+     * https (the site sends HSTS), so logins were refused with 403. https is the same site, secured.
+     */
+    static List<String> withHttpsVariants(List<String> origins) {
+        java.util.LinkedHashSet<String> result = new java.util.LinkedHashSet<>();
+        for (String origin : origins) {
+            String o = origin == null ? "" : origin.trim();
+            if (o.isEmpty()) {
+                continue;
+            }
+            result.add(o);
+            if (o.startsWith("http://") && !o.startsWith("http://localhost") && !o.startsWith("http://127.0.0.1")) {
+                result.add("https://" + o.substring("http://".length()));
+            }
+        }
+        return List.copyOf(result);
     }
 }
