@@ -39,7 +39,7 @@ public class SecurityConfig {
     // Spring Security ignores CORS entirely unless a security filter chain
     // explicitly enables it — without this, the dashboard-frontend dev
     // server (a different origin) gets its requests blocked by the browser.
-    @Value("${cors.allowed-origins:http://localhost:4200,http://localhost:4300}")
+    @Value("${cors.allowed-origins:http://localhost:4200,http://localhost:4300,https://dev-api.alvexotech.com}")
     private List<String> allowedOrigins;
 
     @Bean
