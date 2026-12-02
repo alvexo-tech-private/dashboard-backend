@@ -18,7 +18,6 @@ import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
-import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import lombok.RequiredArgsConstructor;
 
@@ -76,9 +75,39 @@ public class SecurityConfig {
         // Lets the browser read the report export's file name.
         configuration.setExposedHeaders(List.of("Content-Disposition"));
 
-        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-        source.registerCorsConfiguration("/**", configuration);
-        return source;
+        // The portal is served from the same host as this API (nginx, https). Behind the proxy the
+        // API sees plain http, so the browser's https Origin looked cross-site and was refused
+        // unless listed. A page from the API's own host (Host header) is always allowed.
+        return request -> {
+            String origin = request.getHeader("Origin");
+            if (origin != null && isSameHost(origin, request.getHeader("Host"))) {
+                CorsConfiguration sameHost = new CorsConfiguration(configuration);
+                sameHost.addAllowedOrigin(origin);
+                return sameHost;
+            }
+            return configuration;
+        };
+    }
+
+    /** True when the Origin (scheme://host[:port]) names the same host[:port] as the request's Host header. */
+    static boolean isSameHost(String origin, String hostHeader) {
+        if (origin == null || hostHeader == null || hostHeader.isBlank()) {
+            return false;
+        }
+        try {
+            java.net.URI uri = java.net.URI.create(origin.trim());
+            if (uri.getHost() == null || !("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))) {
+                return false;
+            }
+            String host = hostHeader.trim().toLowerCase(java.util.Locale.ROOT);
+            String originHost = uri.getHost().toLowerCase(java.util.Locale.ROOT);
+            if (uri.getPort() > 0) {
+                return host.equals(originHost + ":" + uri.getPort());
+            }
+            return host.equals(originHost) || host.equals(originHost + ":80") || host.equals(originHost + ":443");
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     /**
