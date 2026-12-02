@@ -33,15 +33,18 @@ jobs:
 
       - name: Rename and restart via deploy script
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          DEPLOYED_BRANCH: ${{ github.ref_name }}
+          COMMIT_HASH: ${{ github.sha }}
+          COMMIT_AUTHOR: ${{ github.actor }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
           command_timeout: 5m
+          envs: DEPLOYED_BRANCH,COMMIT_HASH,COMMIT_AUTHOR,COMMIT_MSG
           script: |
-            mv /opt/apps/adminapi/*.jar /opt/apps/adminapi/app.jar
-            export DEPLOYED_BRANCH="${{ github.ref_name }}"
-            export COMMIT_HASH="${{ github.sha }}"
-            export COMMIT_AUTHOR="${{ github.actor }}"
-            export COMMIT_MSG="${{ github.event.head_commit.message }}"
+            # Only the JAR just uploaded; *.jar also matched the old app.jar and the rename failed.
+            mv -f /opt/apps/adminapi/dashboard-backend-*.jar /opt/apps/adminapi/app.jar
             bash /opt/deploy-adminapi.sh
