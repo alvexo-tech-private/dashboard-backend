@@ -37,6 +37,7 @@ class FinanceServiceTest {
     private final AdminUserRepository adminUserRepository = mock(AdminUserRepository.class);
     private final AuditLogService auditLogService = mock(AuditLogService.class);
     private final NotificationRepository notificationRepository = mock(NotificationRepository.class);
+    private final BookingCancellationRepository cancellationRepository = mock(BookingCancellationRepository.class);
     private final Clock clock = Clock.fixed(DAY.plusDays(3).atTime(11, 0).atZone(ZoneId.of("Asia/Kolkata")).toInstant(),
             ZoneId.of("Asia/Kolkata"));
 
@@ -51,7 +52,7 @@ class FinanceServiceTest {
     void setUp() {
         service = new FinanceService(paymentRepository, refundRepository, batchRepository, settlementRepository,
                 bookingRepository, userVehicleRepository, financeAuditRepository, auditLogRepository, adminUserRepository,
-                auditLogService, notificationRepository, clock);
+                auditLogService, notificationRepository, cancellationRepository, clock);
         workshop = User.builder().id(3L).workshopName("Test Workshop 2").area("BTM").build();
         rider = User.builder().id(2L).firstName("Test").lastName("Rider").mobileNumber("9000000001").build();
         booking = Booking.builder().id(17L).bookingNumber("1888-TN-0017").mechanic(workshop).vehicleUser(rider)
@@ -249,5 +250,59 @@ class FinanceServiceTest {
         var o = service.overview(null, null);
         assertEquals(0, BigDecimal.ZERO.compareTo(o.customerPayments().amount()));
         assertEquals(2, o.recentTransactions().size());
+    }
+
+    @Test
+    void cancellationIdAndTypeEligibleRefundedVsIneligiblePaid() {
+        LocalDate today = DAY.plusDays(3);
+        Booking eligible = Booking.builder().id(40L).bookingNumber("1888-TN-0040").mechanic(workshop).vehicleUser(rider)
+                .status(BookingStatus.CANCELLED).scheduledDateTime(today.atTime(10, 0)).build();
+        Booking ineligible = Booking.builder().id(41L).bookingNumber("1888-TN-0041").mechanic(workshop).vehicleUser(rider)
+                .status(BookingStatus.CANCELLED).scheduledDateTime(today.atTime(11, 0)).build();
+        Payment refundedPayment = payment(eligible, "40");
+        refundedPayment.setStatus(PaymentStatus.PARTIALLY_REFUNDED);
+        Payment keptPayment = payment(ineligible, "40");
+        when(paymentRepository.findCapturedBetween(any(), any(), any())).thenReturn(List.of(refundedPayment, keptPayment));
+        when(bookingRepository.findWithoutPaymentBetween(any(), any(), any(), any())).thenReturn(List.of());
+        when(settlementRepository.findByBookingIds(any())).thenReturn(List.of());
+        when(refundRepository.findByBookingIds(any())).thenReturn(List.of(Refund.builder().booking(eligible).reason("RIDER_CANCEL")
+                .totalAmount(new BigDecimal("40")).status(RefundStatus.COMPLETED).providerRefundId("cf_ref_40").build()));
+        when(cancellationRepository.findByBookingIdIn(any())).thenReturn(List.of(
+                BookingCancellation.builder().id(1L).bookingId(40L).cancellationReference("CXL-20261207-000001").refundEligible(true).build(),
+                BookingCancellation.builder().id(2L).bookingId(41L).cancellationReference("CXL-20261207-000002").refundEligible(false).build()));
+
+        var rows = service.transactions(null, null, null, null, null, null, null, null, 0, 20).rows();
+        var e = rows.stream().filter(r -> r.bookingId() == 40L).findFirst().orElseThrow();
+        var i = rows.stream().filter(r -> r.bookingId() == 41L).findFirst().orElseThrow();
+
+        assertEquals("CXL-20261207-000001", e.cancellationId());
+        assertEquals("ELIGIBLE", e.cancellationType());
+        assertEquals("cf_ref_40", e.cashfreeRefundId());
+        assertEquals("PARTIALLY_REFUNDED", e.paymentStatus());
+        assertEquals("REFUNDED", e.status());
+        assertEquals("CXL-20261207-000002", i.cancellationId());
+        assertEquals("INELIGIBLE", i.cancellationType());
+        assertEquals("PAID", i.paymentStatus());          // ineligible: payment unchanged
+        assertNull(i.cashfreeRefundId());
+    }
+
+    @Test
+    void bookingBreakdownShowsTheCancellation() {
+        Booking cancelled = Booking.builder().id(42L).bookingNumber("1888-TN-0042").mechanic(workshop).vehicleUser(rider)
+                .status(BookingStatus.CANCELLED).scheduledDateTime(DAY.atTime(10, 30)).build();
+        when(bookingRepository.findByBookingNumberWithParties("1888-TN-0042")).thenReturn(List.of(cancelled));
+        when(paymentRepository.findBookingPayments(List.of(42L), FinanceService.CAPTURED)).thenReturn(List.of(payment(cancelled, "40")));
+        when(settlementRepository.findByBookingId(42L)).thenReturn(Optional.empty());
+        when(refundRepository.findByBookingIdOrderByIdAsc(42L)).thenReturn(List.of());
+        when(cancellationRepository.findByBookingId(42L)).thenReturn(Optional.of(BookingCancellation.builder().id(3L)
+                .bookingId(42L).cancellationReference("CXL-20261207-000003").refundEligible(false).cancelledBy("RIDER")
+                .reason("Late").eligibilityResult("OUTSIDE_RADIUS").build()));
+
+        BookingFinance f = service.booking("1888-TN-0042");
+
+        assertEquals("CXL-20261207-000003", f.cancellation().cancellationId());
+        assertEquals("INELIGIBLE", f.cancellation().cancellationType());
+        assertEquals("RIDER", f.cancellation().cancelledBy());
+        assertEquals("COMPLETED", f.payment().status());
     }
 }
