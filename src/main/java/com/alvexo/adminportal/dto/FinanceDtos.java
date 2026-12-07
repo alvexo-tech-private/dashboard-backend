@@ -81,7 +81,13 @@ public final class FinanceDtos {
     /** US-12: one booking's money — payment, charges, refund, settlement — and any exception. */
     public record BookingFinance(Long bookingId, String bookingNumber, String bookingStatus, LocalDate serviceDate,
                                  Party rider, Party workshop, PaymentDetail payment, Charges charges,
-                                 List<RefundDetail> refunds, BookingSettlement settlement, String exception) {
+                                 List<RefundDetail> refunds, BookingSettlement settlement, String exception,
+                                 CancellationDetail cancellation) {
+    }
+
+    /** The booking's cancellation: Cancellation ID, ELIGIBLE (refund) or INELIGIBLE (no refund), who and why. */
+    public record CancellationDetail(String cancellationId, String cancellationType, String cancelledBy, String reason,
+                                     String eligibilityResult, LocalDateTime cancelledAt) {
     }
 
     /**
@@ -105,10 +111,16 @@ public final class FinanceDtos {
      * CANCELLED (cancelled, advance not refundable), NO_PAYMENT (₹0 booking — detailedStatus SAME_DAY, PICKUP,
      * WALK_IN or CANCELLED; date = when it was booked); detailedStatus adds IN_HOLDING, NOT_COMPLETED, PROCESSING …
      */
+    /**
+     * {@code paymentStatus}: the rider payment — PAID, REFUNDED, PARTIALLY_REFUNDED or NO_PAYMENT (an ineligible
+     * cancellation leaves it PAID). {@code cancellationId} / {@code cancellationType} (ELIGIBLE / INELIGIBLE) are set
+     * for cancelled bookings.
+     */
     public record TransactionRow(Long bookingId, String bookingNumber, String customerName, Long workshopId,
                                  String workshopName, LocalDateTime paymentDate, BigDecimal amount, String status,
                                  String detailedStatus, String orderId, String cashfreePaymentId,
-                                 String cashfreeRefundId) {
+                                 String cashfreeRefundId, String paymentStatus, String cancellationId,
+                                 String cancellationType) {
     }
 
     public record TransactionPage(List<TransactionRow> rows, int page, int size, long total) {

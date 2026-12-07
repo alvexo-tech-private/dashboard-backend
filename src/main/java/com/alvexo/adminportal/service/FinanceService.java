@@ -52,6 +52,7 @@ public class FinanceService {
     private final AdminUserRepository adminUserRepository;
     private final AuditLogService auditLogService;
     private final NotificationRepository notificationRepository;
+    private final BookingCancellationRepository cancellationRepository;
     private final Clock clock;
 
     // ── US-11 Finance Dashboard ──────────────────────────────────────────────
@@ -152,6 +153,7 @@ public class FinanceService {
                 .collect(Collectors.toMap(s -> s.getBooking().getId(), Function.identity(), (a, b) -> a));
         Map<Long, List<Refund>> refunds = ids.isEmpty() ? Map.of() : refundRepository.findByBookingIds(ids).stream()
                 .collect(Collectors.groupingBy(x -> x.getBooking().getId()));
+        Map<Long, BookingCancellation> cancellations = cancellationsOf(ids);
         return payments.stream().map(p -> {
             Booking b = p.getBooking();
             List<Refund> bookingRefunds = refunds.getOrDefault(b.getId(), List.of());
@@ -161,9 +163,11 @@ public class FinanceService {
                     .map(Refund::getProviderRefundId).filter(Objects::nonNull).reduce((a, c) -> c)
                     .orElse(bookingRefunds.stream().map(Refund::getProviderRefundId).filter(Objects::nonNull)
                             .reduce((a, c) -> c).orElse(null));
+            BookingCancellation c = cancellations.get(b.getId());
             return new TransactionRow(b.getId(), b.getBookingNumber(), name(p.getUser()), b.getMechanic().getId(),
                     b.getMechanic().getWorkshopName(), p.getPaymentDate(), scale(p.getAmount()), st[0], st[1],
-                    p.getTransactionId(), p.getGatewayPaymentId(), refundId);
+                    p.getTransactionId(), p.getGatewayPaymentId(), refundId, paymentStatus(p),
+                    c == null ? null : c.getCancellationReference(), c == null ? null : c.cancellationType());
         }).toList();
     }
 
@@ -173,13 +177,17 @@ public class FinanceService {
      */
     private List<TransactionRow> withNoPaymentRows(List<TransactionRow> paid, LocalDate from, LocalDate to) {
         List<TransactionRow> all = new ArrayList<>(paid);
-        for (Booking b : bookingRepository.findWithoutPaymentBetween(from.atStartOfDay(), to.plusDays(1).atStartOfDay(),
-                REAL_BOOKING, CAPTURED)) {
+        List<Booking> unpaid = bookingRepository.findWithoutPaymentBetween(from.atStartOfDay(), to.plusDays(1).atStartOfDay(),
+                REAL_BOOKING, CAPTURED);
+        Map<Long, BookingCancellation> cancellations = cancellationsOf(unpaid.stream().map(Booking::getId).toList());
+        for (Booking b : unpaid) {
+            BookingCancellation c = cancellations.get(b.getId());
             String reason = b.getStatus() == BookingStatus.CANCELLED ? "CANCELLED"
                     : b.getChannel() == BookingChannel.WALK_IN ? "WALK_IN"
                     : Boolean.TRUE.equals(b.getPickupRequired()) ? "PICKUP" : "SAME_DAY";
             all.add(new TransactionRow(b.getId(), b.getBookingNumber(), name(b.getVehicleUser()), b.getMechanic().getId(),
-                    b.getMechanic().getWorkshopName(), b.getCreatedAt(), ZERO, "NO_PAYMENT", reason, null, null, null));
+                    b.getMechanic().getWorkshopName(), b.getCreatedAt(), ZERO, "NO_PAYMENT", reason, null, null, null,
+                    "NO_PAYMENT", c == null ? null : c.getCancellationReference(), c == null ? null : c.cancellationType()));
         }
         all.sort(Comparator.comparing(TransactionRow::paymentDate, Comparator.nullsLast(Comparator.reverseOrder())));
         return all;
@@ -345,7 +353,26 @@ public class FinanceService {
                 b.getScheduledDateTime() == null ? null : b.getScheduledDateTime().toLocalDate(),
                 new Party(rider.getId(), null, name(rider), rider.getMobileNumber(), null),
                 new Party(w.getId(), code(w.getId()), w.getWorkshopName(), w.getMobileNumber(), w.getArea()),
-                payment, charges, refundDetails, settlement, exception);
+                payment, charges, refundDetails, settlement, exception,
+                cancellationRepository.findByBookingId(b.getId()).map(c -> new CancellationDetail(c.getCancellationReference(),
+                        c.cancellationType(), c.getCancelledBy(), c.getReason(), c.getEligibilityResult(), c.getCreatedAt()))
+                        .orElse(null));
+    }
+
+    /** Cancellation (Cancellation ID, eligible / ineligible) per booking id. */
+    private Map<Long, BookingCancellation> cancellationsOf(List<Long> bookingIds) {
+        return bookingIds.isEmpty() ? Map.of() : cancellationRepository.findByBookingIdIn(bookingIds).stream()
+                .collect(Collectors.toMap(BookingCancellation::getBookingId, Function.identity(), (a, b) -> a));
+    }
+
+    /** The rider payment: PAID until a refund completes; an ineligible cancellation leaves it PAID. */
+    static String paymentStatus(Payment p) {
+        return switch (p.getStatus()) {
+            case COMPLETED -> "PAID";
+            case REFUNDED -> "REFUNDED";
+            case PARTIALLY_REFUNDED -> "PARTIALLY_REFUNDED";
+            default -> p.getStatus().name();
+        };
     }
 
     // ── Super Admin offline closure ──────────────────────────────────────────
