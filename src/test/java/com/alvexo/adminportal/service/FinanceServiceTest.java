@@ -305,4 +305,22 @@ class FinanceServiceTest {
         assertEquals("RIDER", f.cancellation().cancelledBy());
         assertEquals("COMPLETED", f.payment().status());
     }
+
+    @Test
+    void ineligibleCancellationFollowsTheWorkshopSettlement() {
+        Booking cancelled = Booking.builder().id(43L).bookingNumber("1888-TN-0043").mechanic(workshop).vehicleUser(rider)
+                .status(BookingStatus.CANCELLED).scheduledDateTime(DAY.atTime(10, 30)).build();
+        Payment p = payment(cancelled, "100");
+
+        // No refund, no settlement (before the client's 9 Dec decision) → CANCELLED.
+        assertArrayEquals(new String[]{"CANCELLED", "NOT_REFUNDABLE"}, service.status(cancelled, p, null, List.of()));
+
+        // Forfeited advance settled to the workshop → TO_BE_PAID until the batch is paid, then PAID.
+        Settlement awaiting = Settlement.builder().id(9L).booking(cancelled).mechanic(workshop)
+                .status(SettlementStatus.AWAITING_PAYOUT).expectedSettlementDate(DAY.minusDays(1)).build();
+        assertArrayEquals(new String[]{"TO_BE_PAID", "TO_BE_PAID"}, service.status(cancelled, p, awaiting, List.of()));
+        Settlement paid = Settlement.builder().id(9L).booking(cancelled).mechanic(workshop)
+                .status(SettlementStatus.PAID).build();
+        assertArrayEquals(new String[]{"PAID", "PAID"}, service.status(cancelled, p, paid, List.of()));
+    }
 }

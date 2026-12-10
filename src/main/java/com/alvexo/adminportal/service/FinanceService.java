@@ -193,7 +193,11 @@ public class FinanceService {
         return all;
     }
 
-    /** [main status, detailed status]. */
+    /**
+     * [main status, detailed status]. A no-refund (ineligible) rider cancellation pays its forfeited advance to the
+     * workshop through a settlement, so it follows that settlement (TO_BE_PAID → PAID) like a completed booking;
+     * only a cancellation with no refund and no settlement shows CANCELLED.
+     */
     String[] status(Booking b, Payment p, Settlement s, List<Refund> refunds) {
         if (refunds.stream().anyMatch(r -> r.getStatus() == RefundStatus.COMPLETED)) {
             return new String[]{"REFUNDED", p.getStatus() == PaymentStatus.REFUNDED ? "REFUNDED" : "PARTIALLY_REFUNDED"};
@@ -202,7 +206,7 @@ public class FinanceService {
             boolean failed = refunds.stream().anyMatch(r -> r.getStatus() == RefundStatus.FAILED);
             return new String[]{"REFUND_PROCESSING", failed ? "REFUND_FAILED" : "REFUND_PROCESSING"};
         }
-        if (b.getStatus() == BookingStatus.CANCELLED) {
+        if (b.getStatus() == BookingStatus.CANCELLED && s == null) {
             return new String[]{"CANCELLED", "NOT_REFUNDABLE"};
         }
         if (s == null) {
