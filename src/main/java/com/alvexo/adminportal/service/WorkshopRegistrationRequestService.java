@@ -123,6 +123,10 @@ public class WorkshopRegistrationRequestService {
             case MORE_INFO -> WorkshopStatus.IN_PROGRESS;
         });
         workshopProfileRepository.save(profile);
+        if (decision == OnboardingDecision.APPROVED) {
+            // Approved now: state-wise workshop code in order of approval (e.g. 0001 for the 1st in KA).
+            workshopProfileRepository.assignWorkshopCode(onboarding.getMechanic().getId());
+        }
 
         auditLogService.record(ENTITY_TYPE, id, adminId, previous.name(), statusOf(onboarding, profile).name(), action, reason);
         return onboarding;
